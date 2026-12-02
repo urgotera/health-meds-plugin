@@ -1,21 +1,177 @@
 .hm-dashboard {
 	padding: 16px;
-	max-width: 900px;
+	max-width: 960px;
 	margin: 0 auto;
 }
 
 .hm-header {
+	position: sticky;
+	top: 0;
+	z-index: 10;
+	background: var(--background-primary);
 	padding-bottom: 12px;
 	border-bottom: 1px solid var(--background-modifier-border);
 	margin-bottom: 16px;
 }
 
-.hm-header h2 {
-	margin: 0 0 6px 0;
+.hm-title-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 12px;
 }
 
-.hm-subtitle {
+.hm-title-row h2 {
 	margin: 0;
+}
+
+.hm-tab-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.hm-tab-btn {
+	min-height: 44px;
+	padding: 8px 14px;
+	border-radius: 8px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.hm-tab-btn.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.hm-btn {
+	min-height: 44px;
+	padding: 8px 14px;
+	border-radius: 8px;
+	cursor: pointer;
+}
+
+.hm-btn-small {
+	min-height: 36px;
+	padding: 4px 10px;
+	font-size: 0.85em;
+}
+
+.hm-btn.is-selected {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.hm-search-wrap {
+	margin-bottom: 14px;
+}
+
+.hm-search-input {
+	width: 100%;
+	min-height: 44px;
+	padding: 8px 12px;
+	border-radius: 8px;
+	font-size: 1em;
+}
+
+.hm-card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.hm-card {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 10px;
+	padding: 14px;
+	background: var(--background-secondary);
+}
+
+.hm-card.is-muted {
+	opacity: 0.78;
+}
+
+.hm-card-top {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-start;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-bottom: 6px;
+}
+
+.hm-generic-name {
+	font-size: 1.15em;
+}
+
+.hm-brand-name {
 	color: var(--text-muted);
-	font-size: 0.9em;
+	font-size: 1em;
+}
+
+.hm-price-badge {
+	font-weight: 600;
+	padding: 4px 10px;
+	border-radius: 6px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+}
+
+.hm-dosage-line {
+	font-weight: 500;
+	margin-bottom: 4px;
+}
+
+.hm-purpose-line {
+	color: var(--text-muted);
+	font-size: 0.92em;
+	margin-bottom: 8px;
+}
+
+.hm-batch-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 10px 0;
+	padding: 8px;
+	border-radius: 8px;
+	background: var(--background-primary);
+}
+
+.hm-batch-pill {
+	font-family: var(--font-monospace);
+	font-size: 0.88em;
+	padding: 4px 8px;
+	border-radius: 6px;
+	background: var(--background-secondary-alt);
+}
+
+.hm-batch-pill.is-current {
+	border-left: 3px solid var(--interactive-accent);
+}
+
+.hm-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 12px;
+	padding-top: 10px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.hm-empty-state {
+	text-align: center;
+	padding: 28px 16px;
+	color: var(--text-muted);
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: 10px;
+}
+
+.hm-modal-footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+	margin-top: 18px;
 }
