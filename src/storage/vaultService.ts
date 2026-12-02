@@ -1,13 +1,21 @@
 import { App, TFile, TFolder, normalizePath } from "obsidian";
 import { HealthMedsSettings, MedStatus, Medication } from "../types";
+import { ShoppingListSync } from "./shoppingListSync";
 
 export class VaultService {
 	app: App;
 	settings: HealthMedsSettings;
+	shoppingListSync: ShoppingListSync;
 
 	constructor(app: App, settings: HealthMedsSettings) {
 		this.app = app;
 		this.settings = settings;
+		this.shoppingListSync = new ShoppingListSync(app, settings);
+	}
+
+	updateSettings(settings: HealthMedsSettings): void {
+		this.settings = settings;
+		this.shoppingListSync.settings = settings;
 	}
 
 	private matchesNotebook(nbProp: unknown): boolean {
@@ -98,6 +106,13 @@ export class VaultService {
 		return name.replace(/[\\/:*?"<>|]/g, "-").trim();
 	}
 
+	async syncShoppingListNow(): Promise<TFile> {
+		// Small delay ensures MetadataCache reflects the latest frontmatter change
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		const meds = this.getMedications();
+		return await this.shoppingListSync.syncShoppingList(meds);
+	}
+
 	async saveMedication(
 		med: Omit<Medication, "filePath">,
 		existingFilePath?: string,
@@ -124,6 +139,7 @@ export class VaultService {
 					fm.current_batch = med.currentBatch;
 					fm.next_batch = med.nextBatch;
 				});
+				await this.syncShoppingListNow();
 				return existingFile;
 			}
 		}
@@ -158,6 +174,7 @@ export class VaultService {
 			fm.next_batch = med.nextBatch;
 		});
 
+		await this.syncShoppingListNow();
 		return createdFile;
 	}
 
@@ -174,6 +191,58 @@ export class VaultService {
 				}
 			}
 		});
+		await this.syncShoppingListNow();
+	}
+
+	async updateBuyDetails(
+		med: Medication,
+		quantity: number,
+		pendingBatch: string
+	): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(med.filePath);
+		if (!(file instanceof TFile)) return;
+
+		const safeQty = Math.max(1, Math.floor(quantity) || 1);
+		await this.app.fileManager.processFrontMatter(file, (fm) => {
+			fm.buy_quantity = safeQty;
+			fm.pending_batch = pendingBatch.trim();
+		});
+		await this.syncShoppingListNow();
+	}
+
+	async clearShoppingList(medsToBuy: Medication[]): Promise<void> {
+		for (const med of medsToBuy) {
+			const file = this.app.vault.getAbstractFileByPath(med.filePath);
+			if (file instanceof TFile) {
+				await this.app.fileManager.processFrontMatter(file, (fm) => {
+					fm.to_buy = false;
+				});
+			}
+		}
+		await this.syncShoppingListNow();
+	}
+
+	async markShoppingListPurchased(medsToBuy: Medication[]): Promise<void> {
+		for (const med of medsToBuy) {
+			const file = this.app.vault.getAbstractFileByPath(med.filePath);
+			if (file instanceof TFile) {
+				const batch = med.pendingBatch || this.generateBatchCode();
+				await this.app.fileManager.processFrontMatter(file, (fm) => {
+					if (!fm.current_batch) {
+						fm.current_batch = batch;
+					} else if (!fm.next_batch) {
+						fm.next_batch = batch;
+					} else {
+						// Shift queue forward if both slots are filled
+						fm.current_batch = fm.next_batch;
+						fm.next_batch = batch;
+					}
+					fm.pending_batch = "";
+					fm.to_buy = false;
+				});
+			}
+		}
+		await this.syncShoppingListNow();
 	}
 
 	async setMedicationStatus(med: Medication, status: MedStatus): Promise<void> {
@@ -186,6 +255,7 @@ export class VaultService {
 				fm.to_buy = false;
 			}
 		});
+		await this.syncShoppingListNow();
 	}
 
 	async finishCurrentBatch(med: Medication): Promise<void> {
