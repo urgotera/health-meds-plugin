@@ -8,6 +8,7 @@ import {
 } from "./views/dashboardView";
 import { MedicationModal } from "./modals/medicationModal";
 import { ReceiptModal } from "./modals/receiptModal";
+import { VisitModal } from "./modals/visitModal";
 
 export default class HealthMedsPlugin extends Plugin {
 	settings: HealthMedsSettings;
@@ -49,6 +50,16 @@ export default class HealthMedsPlugin extends Plugin {
 			name: "Log Medical Receipt",
 			callback: () => {
 				new ReceiptModal(this.app, this.vaultService, () => {
+					this.refreshOpenViews();
+				}).open();
+			},
+		});
+
+		this.addCommand({
+			id: "log-health-visit",
+			name: "Log Doctor / Hospital Visit",
+			callback: () => {
+				new VisitModal(this.app, this.vaultService, () => {
 					this.refreshOpenViews();
 				}).open();
 			},
