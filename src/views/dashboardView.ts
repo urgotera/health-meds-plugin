@@ -1,7 +1,8 @@
 import { ItemView, Notice, TFile, WorkspaceLeaf } from "obsidian";
 import type HealthMedsPlugin from "../main";
-import { Medication } from "../types";
+import { Medication, Receipt } from "../types";
 import { MedicationModal } from "../modals/medicationModal";
+import { ReceiptModal } from "../modals/receiptModal";
 
 export const VIEW_TYPE_HEALTH_MEDS = "health-meds-dashboard-view";
 
@@ -56,20 +57,30 @@ export class HealthMedsDashboardView extends ItemView {
 		const activeMeds = allMeds.filter((m) => m.status === "Active");
 		const discontinuedMeds = allMeds.filter((m) => m.status === "Discontinued");
 		const shoppingItems = activeMeds.filter((m) => m.toBuy);
+		const receipts = this.plugin.vaultService.getReceipts();
 
 		// Top Sticky Header
 		const header = container.createDiv({ cls: "hm-header" });
 		const titleRow = header.createDiv({ cls: "hm-title-row" });
 		titleRow.createEl("h2", { text: "Health Meds" });
 
+		// Context-aware primary button
+		const addBtnLabel =
+			this.activeTab === "receipts" ? "+ Add Receipt" : "+ Add Medication";
 		const addBtn = titleRow.createEl("button", {
-			text: "+ Add Medication",
+			text: addBtnLabel,
 			cls: "hm-btn mod-cta",
 		});
 		addBtn.addEventListener("click", () => {
-			new MedicationModal(this.app, this.plugin.vaultService, () => {
-				this.render();
-			}).open();
+			if (this.activeTab === "receipts") {
+				new ReceiptModal(this.app, this.plugin.vaultService, () => {
+					this.render();
+				}).open();
+			} else {
+				new MedicationModal(this.app, this.plugin.vaultService, () => {
+					this.render();
+				}).open();
+			}
 		});
 
 		// 5 Navigation Tabs
@@ -78,7 +89,7 @@ export class HealthMedsDashboardView extends ItemView {
 			{ id: "active", label: `Active (${activeMeds.length})` },
 			{ id: "discontinued", label: `Discontinued (${discontinuedMeds.length})` },
 			{ id: "pharmacy", label: `Pharmacy List (${shoppingItems.length})` },
-			{ id: "receipts", label: "Receipts" },
+			{ id: "receipts", label: `Receipts (${receipts.length})` },
 			{ id: "visits", label: "Visits" },
 		];
 
@@ -103,11 +114,7 @@ export class HealthMedsDashboardView extends ItemView {
 		} else if (this.activeTab === "pharmacy") {
 			this.renderPharmacyList(body, shoppingItems);
 		} else if (this.activeTab === "receipts") {
-			this.renderPlaceholder(
-				body,
-				"Medical Receipts (Increment 6.3)",
-				"Log purchase receipts with attached screenshots from anywhere in your vault and link them to your medications."
-			);
+			this.renderReceiptsList(body, receipts);
 		} else {
 			this.renderPlaceholder(
 				body,
@@ -198,7 +205,6 @@ export class HealthMedsDashboardView extends ItemView {
 				card.createDiv({ text: `Purpose: ${med.purpose}`, cls: "hm-purpose-line" });
 			}
 
-			// FIFO Batch Tracker Row (Active meds only)
 			if (isActiveList && (med.currentBatch || med.nextBatch)) {
 				const batchRow = card.createDiv({ cls: "hm-batch-row" });
 				if (med.currentBatch) {
@@ -291,7 +297,6 @@ export class HealthMedsDashboardView extends ItemView {
 			0
 		);
 
-		// Grand Total Banner + Action Toolbar
 		const summaryBanner = parent.createDiv({ cls: "hm-summary-banner" });
 		const totalInfo = summaryBanner.createDiv({ cls: "hm-total-info" });
 		totalInfo.createDiv({
@@ -348,7 +353,6 @@ export class HealthMedsDashboardView extends ItemView {
 			return;
 		}
 
-		// Itemized Shopping Cards
 		const listContainer = parent.createDiv({ cls: "hm-card-list" });
 
 		for (const med of items) {
@@ -357,7 +361,6 @@ export class HealthMedsDashboardView extends ItemView {
 
 			const card = listContainer.createDiv({ cls: "hm-card" });
 
-			// Header: Med Name + Line Subtotal
 			const topRow = card.createDiv({ cls: "hm-card-top" });
 			const nameBlock = topRow.createDiv({ cls: "hm-card-names" });
 			nameBlock.createEl("strong", {
@@ -380,16 +383,13 @@ export class HealthMedsDashboardView extends ItemView {
 				card.createDiv({ text: med.dosage, cls: "hm-dosage-line" });
 			}
 
-			// Calculation Breakdown Line
 			card.createDiv({
 				text: `${qty} ${med.unitType}${qty > 1 && !med.unitType.endsWith("s") ? "s" : ""} × ${currency}${med.unitPrice.toFixed(2)} each`,
 				cls: "hm-calc-line",
 			});
 
-			// Quantity Stepper + Batch # Input + Remove Row
 			const controlsRow = card.createDiv({ cls: "hm-pharmacy-controls" });
 
-			// Quantity Stepper (- [input] +)
 			const qtyGroup = controlsRow.createDiv({ cls: "hm-qty-group" });
 			const minusBtn = qtyGroup.createEl("button", {
 				text: "−",
@@ -435,7 +435,6 @@ export class HealthMedsDashboardView extends ItemView {
 				this.render();
 			});
 
-			// Batch Code Box
 			const batchGroup = controlsRow.createDiv({ cls: "hm-batch-input-group" });
 			batchGroup.createEl("span", {
 				text: "Batch #:",
@@ -456,7 +455,6 @@ export class HealthMedsDashboardView extends ItemView {
 				this.render();
 			});
 
-			// Remove Button
 			const removeBtn = controlsRow.createEl("button", {
 				text: "Remove",
 				cls: "hm-btn",
@@ -465,6 +463,139 @@ export class HealthMedsDashboardView extends ItemView {
 				await this.plugin.vaultService.toggleBuyStatus(med, false);
 				new Notice(`Removed ${med.genericName} from Pharmacy List`);
 				this.render();
+			});
+		}
+	}
+
+	private renderReceiptsList(parent: HTMLElement, receipts: Receipt[]): void {
+		const currency = this.plugin.settings.currencySymbol;
+		const totalSpent = receipts.reduce((sum, r) => sum + r.totalAmount, 0);
+
+		const summaryBanner = parent.createDiv({ cls: "hm-summary-banner" });
+		const totalInfo = summaryBanner.createDiv({ cls: "hm-total-info" });
+		totalInfo.createDiv({
+			text: "Total Recorded Receipts",
+			cls: "hm-total-label",
+		});
+		totalInfo.createDiv({
+			text: `${currency}${totalSpent.toFixed(2)}`,
+			cls: "hm-total-amount",
+		});
+		totalInfo.createDiv({
+			text: `${receipts.length} receipt${receipts.length === 1 ? "" : "s"} logged`,
+			cls: "hm-total-sub",
+		});
+
+		const bannerActions = summaryBanner.createDiv({ cls: "hm-banner-actions" });
+		const newReceiptBtn = bannerActions.createEl("button", {
+			text: "+ Log New Receipt",
+			cls: "hm-btn mod-cta",
+		});
+		newReceiptBtn.addEventListener("click", () => {
+			new ReceiptModal(this.app, this.plugin.vaultService, () => {
+				this.render();
+			}).open();
+		});
+
+		if (receipts.length === 0) {
+			const empty = parent.createDiv({ cls: "hm-empty-state" });
+			empty.createEl("p", {
+				text: 'No medical receipts logged yet. Tap "+ Log New Receipt" to record a purchase and attach your receipt screenshot.',
+			});
+			return;
+		}
+
+		const listContainer = parent.createDiv({ cls: "hm-card-list" });
+
+		for (const receipt of receipts) {
+			const card = listContainer.createDiv({ cls: "hm-card" });
+
+			const topRow = card.createDiv({ cls: "hm-card-top" });
+			const titleBlock = topRow.createDiv({ cls: "hm-card-names" });
+			titleBlock.createEl("strong", {
+				text: receipt.pharmacy,
+				cls: "hm-generic-name",
+			});
+			if (receipt.date) {
+				titleBlock.createEl("span", {
+					text: ` • ${receipt.date}`,
+					cls: "hm-brand-name",
+				});
+			}
+
+			topRow.createEl("span", {
+				text: `${currency}${receipt.totalAmount.toFixed(2)}`,
+				cls: "hm-price-badge",
+			});
+
+			// Linked Medications Pills
+			if (receipt.medications.length > 0) {
+				const tagRow = card.createDiv({ cls: "hm-tag-row" });
+				for (const medWiki of receipt.medications) {
+					const cleanName = this.plugin.vaultService.stripWikiLink(medWiki);
+					tagRow.createEl("span", {
+						text: cleanName,
+						cls: "hm-med-tag",
+					});
+				}
+			}
+
+			// Batch Numbers
+			if (receipt.batchNumbers.length > 0) {
+				const batchRow = card.createDiv({ cls: "hm-batch-row" });
+				for (const b of receipt.batchNumbers) {
+					batchRow.createEl("span", {
+						text: `Batch: ${b}`,
+						cls: "hm-batch-pill is-current",
+					});
+				}
+			}
+
+			// Inline Receipt Screenshot Preview
+			if (receipt.imageLink) {
+				const imgFile = this.app.metadataCache.getFirstLinkpathDest(
+					receipt.imageLink,
+					receipt.filePath
+				);
+				if (imgFile instanceof TFile) {
+					const imgWrap = card.createDiv({ cls: "hm-receipt-thumb-wrap" });
+					const imgEl = imgWrap.createEl("img", {
+						cls: "hm-receipt-thumb",
+						attr: {
+							src: this.app.vault.getResourcePath(imgFile),
+							alt: receipt.imageLink,
+						},
+					});
+					imgEl.addEventListener("click", async () => {
+						await this.app.workspace.getLeaf("tab").openFile(imgFile);
+					});
+				}
+			}
+
+			const actions = card.createDiv({ cls: "hm-card-actions" });
+
+			const editBtn = actions.createEl("button", {
+				text: "Edit",
+				cls: "hm-btn",
+			});
+			editBtn.addEventListener("click", () => {
+				new ReceiptModal(
+					this.app,
+					this.plugin.vaultService,
+					() => this.render(),
+					receipt
+				).open();
+			});
+
+			const openNoteBtn = actions.createEl("button", {
+				text: "Open Note",
+				cls: "hm-btn",
+			});
+			openNoteBtn.addEventListener("click", async () => {
+				const file = this.app.vault.getAbstractFileByPath(receipt.filePath);
+				if (file instanceof TFile) {
+					await this.app.workspace.getLeaf("tab").openFile(file);
+				}
 			});
 		}
 	}
