@@ -1,0 +1,9 @@
+{
+	"id": "health-meds",
+	"name": "Health Meds",
+	"version": "0.1.0",
+	"minAppVersion": "1.5.0",
+	"description": "Manage active/discontinued medications, pharmacy shopping lists with batch codes, medical receipts, and doctor visits.",
+	"author": "Ulysses R. Gotera",
+	"isDesktopOnly": false
+}
