@@ -1,0 +1,21 @@
+.hm-dashboard {
+	padding: 16px;
+	max-width: 900px;
+	margin: 0 auto;
+}
+
+.hm-header {
+	padding-bottom: 12px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	margin-bottom: 16px;
+}
+
+.hm-header h2 {
+	margin: 0 0 6px 0;
+}
+
+.hm-subtitle {
+	margin: 0;
+	color: var(--text-muted);
+	font-size: 0.9em;
+}
