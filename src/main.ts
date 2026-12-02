@@ -7,6 +7,7 @@ import {
 	VIEW_TYPE_HEALTH_MEDS,
 } from "./views/dashboardView";
 import { MedicationModal } from "./modals/medicationModal";
+import { ReceiptModal } from "./modals/receiptModal";
 
 export default class HealthMedsPlugin extends Plugin {
 	settings: HealthMedsSettings;
@@ -38,6 +39,16 @@ export default class HealthMedsPlugin extends Plugin {
 			name: "Add Medication",
 			callback: () => {
 				new MedicationModal(this.app, this.vaultService, () => {
+					this.refreshOpenViews();
+				}).open();
+			},
+		});
+
+		this.addCommand({
+			id: "log-health-receipt",
+			name: "Log Medical Receipt",
+			callback: () => {
+				new ReceiptModal(this.app, this.vaultService, () => {
 					this.refreshOpenViews();
 				}).open();
 			},
@@ -84,7 +95,7 @@ export default class HealthMedsPlugin extends Plugin {
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 		if (this.vaultService) {
-			this.vaultService.settings = this.settings;
+			this.vaultService.updateSettings(this.settings);
 		}
 		this.refreshOpenViews();
 	}
