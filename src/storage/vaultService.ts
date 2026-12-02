@@ -1,5 +1,5 @@
 import { App, TFile, TFolder, normalizePath } from "obsidian";
-import { HealthMedsSettings, MedStatus, Medication } from "../types";
+import { HealthMedsSettings, MedStatus, Medication, Receipt } from "../types";
 import { ShoppingListSync } from "./shoppingListSync";
 
 export class VaultService {
@@ -42,6 +42,16 @@ export class VaultService {
 			);
 		}
 		return false;
+	}
+
+	toWikiLink(filePath: string): string {
+		const file = this.app.vault.getAbstractFileByPath(filePath);
+		const base = file instanceof TFile ? file.basename : filePath.replace(/\.md$/i, "");
+		return `[[${base}]]`;
+	}
+
+	stripWikiLink(raw: string): string {
+		return raw.replace(/^\!?\[\[/, "").replace(/\]\]$/, "").trim();
 	}
 
 	generateBatchCode(): string {
@@ -92,6 +102,41 @@ export class VaultService {
 		return meds.sort((a, b) => a.genericName.localeCompare(b.genericName));
 	}
 
+	getReceipts(): Receipt[] {
+		const folderPrefix = normalizePath(this.settings.storageFolder);
+		const files = this.app.vault.getMarkdownFiles();
+		const receipts: Receipt[] = [];
+
+		for (const file of files) {
+			if (!file.path.startsWith(folderPrefix + "/") && file.path !== folderPrefix) {
+				continue;
+			}
+			const cache = this.app.metadataCache.getFileCache(file);
+			const fm = cache?.frontmatter;
+			if (!fm) continue;
+
+			if (!this.matchesNotebook(fm.Notebook) || !this.matchesSection(fm.section, "Receipts")) {
+				continue;
+			}
+
+			const rawMeds = Array.isArray(fm.medications) ? fm.medications : [];
+			const rawBatches = Array.isArray(fm.batch_numbers) ? fm.batch_numbers : [];
+			const rawImg = typeof fm.receipt_image === "string" ? fm.receipt_image : "";
+
+			receipts.push({
+				filePath: file.path,
+				date: String(fm.date ?? ""),
+				pharmacy: String(fm.pharmacy ?? file.basename),
+				totalAmount: Number(fm.total_amount ?? 0) || 0,
+				medications: rawMeds.map((m: unknown) => String(m)),
+				batchNumbers: rawBatches.map((b: unknown) => String(b)),
+				imageLink: this.stripWikiLink(rawImg),
+			});
+		}
+
+		return receipts.sort((a, b) => b.date.localeCompare(a.date));
+	}
+
 	private async ensureFolderExists(folderPath: string): Promise<void> {
 		const normalized = normalizePath(folderPath);
 		const existing = this.app.vault.getAbstractFileByPath(normalized);
@@ -106,8 +151,24 @@ export class VaultService {
 		return name.replace(/[\\/:*?"<>|]/g, "-").trim();
 	}
 
+	async saveAttachmentImage(filename: string, data: ArrayBuffer): Promise<TFile> {
+		await this.ensureFolderExists(this.settings.storageFolder);
+		const safeName = this.sanitizeFilename(filename);
+		let targetPath = normalizePath(`${this.settings.storageFolder}/${safeName}`);
+		let counter = 1;
+		while (this.app.vault.getAbstractFileByPath(targetPath)) {
+			const dotIdx = safeName.lastIndexOf(".");
+			const base = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
+			const ext = dotIdx > 0 ? safeName.slice(dotIdx) : "";
+			targetPath = normalizePath(
+				`${this.settings.storageFolder}/${base}-${counter}${ext}`
+			);
+			counter++;
+		}
+		return await this.app.vault.createBinary(targetPath, data);
+	}
+
 	async syncShoppingListNow(): Promise<TFile> {
-		// Small delay ensures MetadataCache reflects the latest frontmatter change
 		await new Promise((resolve) => setTimeout(resolve, 120));
 		const meds = this.getMedications();
 		return await this.shoppingListSync.syncShoppingList(meds);
@@ -178,6 +239,59 @@ export class VaultService {
 		return createdFile;
 	}
 
+	async saveReceipt(
+		receipt: Omit<Receipt, "filePath">,
+		existingFilePath?: string
+	): Promise<TFile> {
+		await this.ensureFolderExists(this.settings.storageFolder);
+
+		const imageWiki = receipt.imageLink ? `[[${receipt.imageLink}]]` : "";
+
+		if (existingFilePath) {
+			const existingFile = this.app.vault.getAbstractFileByPath(existingFilePath);
+			if (existingFile instanceof TFile) {
+				await this.app.fileManager.processFrontMatter(existingFile, (fm) => {
+					fm.Notebook = [this.settings.notebookName];
+					fm.section = "Receipts";
+					fm.date = receipt.date;
+					fm.pharmacy = receipt.pharmacy;
+					fm.total_amount = receipt.totalAmount;
+					fm.medications = receipt.medications;
+					fm.batch_numbers = receipt.batchNumbers;
+					fm.receipt_image = imageWiki;
+				});
+				return existingFile;
+			}
+		}
+
+		const safeBase = this.sanitizeFilename(
+			`Receipt ${receipt.date} ${receipt.pharmacy}`
+		);
+		let targetPath = normalizePath(`${this.settings.storageFolder}/${safeBase}.md`);
+		let counter = 1;
+		while (this.app.vault.getAbstractFileByPath(targetPath)) {
+			targetPath = normalizePath(`${this.settings.storageFolder}/${safeBase} ${counter}.md`);
+			counter++;
+		}
+
+		const embedBlock = receipt.imageLink ? `\n![[${receipt.imageLink}]]\n` : "";
+		const initialContent = `---\nNotebook:\n  - ${this.settings.notebookName}\nsection: Receipts\n---\n${embedBlock}`;
+		const createdFile = await this.app.vault.create(targetPath, initialContent);
+
+		await this.app.fileManager.processFrontMatter(createdFile, (fm) => {
+			fm.Notebook = [this.settings.notebookName];
+			fm.section = "Receipts";
+			fm.date = receipt.date;
+			fm.pharmacy = receipt.pharmacy;
+			fm.total_amount = receipt.totalAmount;
+			fm.medications = receipt.medications;
+			fm.batch_numbers = receipt.batchNumbers;
+			fm.receipt_image = imageWiki;
+		});
+
+		return createdFile;
+	}
+
 	async toggleBuyStatus(med: Medication, toBuy: boolean): Promise<void> {
 		const file = this.app.vault.getAbstractFileByPath(med.filePath);
 		if (!(file instanceof TFile)) return;
@@ -233,7 +347,6 @@ export class VaultService {
 					} else if (!fm.next_batch) {
 						fm.next_batch = batch;
 					} else {
-						// Shift queue forward if both slots are filled
 						fm.current_batch = fm.next_batch;
 						fm.next_batch = batch;
 					}
