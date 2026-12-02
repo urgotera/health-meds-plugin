@@ -55,7 +55,7 @@ export class HealthMedsDashboardView extends ItemView {
 		const allMeds = this.plugin.vaultService.getMedications();
 		const activeMeds = allMeds.filter((m) => m.status === "Active");
 		const discontinuedMeds = allMeds.filter((m) => m.status === "Discontinued");
-		const buyCount = activeMeds.filter((m) => m.toBuy).length;
+		const shoppingItems = activeMeds.filter((m) => m.toBuy);
 
 		// Top Sticky Header
 		const header = container.createDiv({ cls: "hm-header" });
@@ -77,7 +77,7 @@ export class HealthMedsDashboardView extends ItemView {
 		const tabs: { id: DashboardTab; label: string }[] = [
 			{ id: "active", label: `Active (${activeMeds.length})` },
 			{ id: "discontinued", label: `Discontinued (${discontinuedMeds.length})` },
-			{ id: "pharmacy", label: `Pharmacy List (${buyCount})` },
+			{ id: "pharmacy", label: `Pharmacy List (${shoppingItems.length})` },
 			{ id: "receipts", label: "Receipts" },
 			{ id: "visits", label: "Visits" },
 		];
@@ -101,11 +101,7 @@ export class HealthMedsDashboardView extends ItemView {
 		} else if (this.activeTab === "discontinued") {
 			this.renderMedicationList(body, discontinuedMeds, false);
 		} else if (this.activeTab === "pharmacy") {
-			this.renderPlaceholder(
-				body,
-				"Pharmacy Shopping List (Increment 6.2)",
-				`${buyCount} medication(s) currently queued for purchase. Increment 6.2 will add quantities, line subtotals, grand totals, and automatic sync to ${this.plugin.settings.storageFolder}/${this.plugin.settings.shoppingListFilename}.`
-			);
+			this.renderPharmacyList(body, shoppingItems);
 		} else if (this.activeTab === "receipts") {
 			this.renderPlaceholder(
 				body,
@@ -126,7 +122,6 @@ export class HealthMedsDashboardView extends ItemView {
 		meds: Medication[],
 		isActiveList: boolean
 	): void {
-		// Search Bar
 		const searchWrap = parent.createDiv({ cls: "hm-search-wrap" });
 		const searchInput = searchWrap.createEl("input", {
 			type: "search",
@@ -178,7 +173,6 @@ export class HealthMedsDashboardView extends ItemView {
 				cls: `hm-card ${isActiveList ? "" : "is-muted"}`,
 			});
 
-			// Top row: Generic Name + Brand + Price badge
 			const topRow = card.createDiv({ cls: "hm-card-top" });
 			const nameBlock = topRow.createDiv({ cls: "hm-card-names" });
 			nameBlock.createEl("strong", {
@@ -197,7 +191,6 @@ export class HealthMedsDashboardView extends ItemView {
 				cls: "hm-price-badge",
 			});
 
-			// Dosage & Purpose
 			if (med.dosage) {
 				card.createDiv({ text: med.dosage, cls: "hm-dosage-line" });
 			}
@@ -237,7 +230,6 @@ export class HealthMedsDashboardView extends ItemView {
 				}
 			}
 
-			// Action Footer
 			const actions = card.createDiv({ cls: "hm-card-actions" });
 
 			if (isActiveList) {
@@ -288,6 +280,191 @@ export class HealthMedsDashboardView extends ItemView {
 				if (file instanceof TFile) {
 					await this.app.workspace.getLeaf("tab").openFile(file);
 				}
+			});
+		}
+	}
+
+	private renderPharmacyList(parent: HTMLElement, items: Medication[]): void {
+		const currency = this.plugin.settings.currencySymbol;
+		const grandTotal = items.reduce(
+			(sum, item) => sum + (item.buyQuantity > 0 ? item.buyQuantity : 1) * item.unitPrice,
+			0
+		);
+
+		// Grand Total Banner + Action Toolbar
+		const summaryBanner = parent.createDiv({ cls: "hm-summary-banner" });
+		const totalInfo = summaryBanner.createDiv({ cls: "hm-total-info" });
+		totalInfo.createDiv({
+			text: "Estimated Pharmacy Total",
+			cls: "hm-total-label",
+		});
+		totalInfo.createDiv({
+			text: `${currency}${grandTotal.toFixed(2)}`,
+			cls: "hm-total-amount",
+		});
+		totalInfo.createDiv({
+			text: `${items.length} item${items.length === 1 ? "" : "s"} queued`,
+			cls: "hm-total-sub",
+		});
+
+		const bannerActions = summaryBanner.createDiv({ cls: "hm-banner-actions" });
+
+		const openNoteBtn = bannerActions.createEl("button", {
+			text: "Open Pharmacist Note",
+			cls: "hm-btn mod-cta",
+		});
+		openNoteBtn.addEventListener("click", async () => {
+			const file = await this.plugin.vaultService.syncShoppingListNow();
+			await this.app.workspace.getLeaf("tab").openFile(file);
+		});
+
+		if (items.length > 0) {
+			const purchasedBtn = bannerActions.createEl("button", {
+				text: "Mark Purchased",
+				cls: "hm-btn",
+			});
+			purchasedBtn.addEventListener("click", async () => {
+				await this.plugin.vaultService.markShoppingListPurchased(items);
+				new Notice("Batches rotated into Active Meds and Pharmacy List cleared.");
+				this.render();
+			});
+
+			const clearBtn = bannerActions.createEl("button", {
+				text: "Clear List",
+				cls: "hm-btn",
+			});
+			clearBtn.addEventListener("click", async () => {
+				await this.plugin.vaultService.clearShoppingList(items);
+				new Notice("Cleared Pharmacy List.");
+				this.render();
+			});
+		}
+
+		if (items.length === 0) {
+			const empty = parent.createDiv({ cls: "hm-empty-state" });
+			empty.createEl("p", {
+				text: 'Your Pharmacy List is empty. Tap "+ Add to Buy" on any medication in the Active tab to build your counter list.',
+			});
+			return;
+		}
+
+		// Itemized Shopping Cards
+		const listContainer = parent.createDiv({ cls: "hm-card-list" });
+
+		for (const med of items) {
+			const qty = med.buyQuantity > 0 ? med.buyQuantity : 1;
+			const subtotal = qty * med.unitPrice;
+
+			const card = listContainer.createDiv({ cls: "hm-card" });
+
+			// Header: Med Name + Line Subtotal
+			const topRow = card.createDiv({ cls: "hm-card-top" });
+			const nameBlock = topRow.createDiv({ cls: "hm-card-names" });
+			nameBlock.createEl("strong", {
+				text: med.genericName,
+				cls: "hm-generic-name",
+			});
+			if (med.brandName) {
+				nameBlock.createEl("span", {
+					text: ` (${med.brandName})`,
+					cls: "hm-brand-name",
+				});
+			}
+
+			topRow.createEl("span", {
+				text: `${currency}${subtotal.toFixed(2)}`,
+				cls: "hm-subtotal-badge",
+			});
+
+			if (med.dosage) {
+				card.createDiv({ text: med.dosage, cls: "hm-dosage-line" });
+			}
+
+			// Calculation Breakdown Line
+			card.createDiv({
+				text: `${qty} ${med.unitType}${qty > 1 && !med.unitType.endsWith("s") ? "s" : ""} × ${currency}${med.unitPrice.toFixed(2)} each`,
+				cls: "hm-calc-line",
+			});
+
+			// Quantity Stepper + Batch # Input + Remove Row
+			const controlsRow = card.createDiv({ cls: "hm-pharmacy-controls" });
+
+			// Quantity Stepper (- [input] +)
+			const qtyGroup = controlsRow.createDiv({ cls: "hm-qty-group" });
+			const minusBtn = qtyGroup.createEl("button", {
+				text: "−",
+				cls: "hm-btn hm-qty-btn",
+			});
+			minusBtn.addEventListener("click", async () => {
+				if (qty > 1) {
+					await this.plugin.vaultService.updateBuyDetails(
+						med,
+						qty - 1,
+						med.pendingBatch
+					);
+					this.render();
+				}
+			});
+
+			const qtyInput = qtyGroup.createEl("input", {
+				type: "number",
+				value: String(qty),
+				cls: "hm-qty-input",
+			});
+			qtyInput.min = "1";
+			qtyInput.addEventListener("change", async () => {
+				const parsed = parseInt(qtyInput.value, 10);
+				await this.plugin.vaultService.updateBuyDetails(
+					med,
+					isNaN(parsed) || parsed < 1 ? 1 : parsed,
+					med.pendingBatch
+				);
+				this.render();
+			});
+
+			const plusBtn = qtyGroup.createEl("button", {
+				text: "+",
+				cls: "hm-btn hm-qty-btn",
+			});
+			plusBtn.addEventListener("click", async () => {
+				await this.plugin.vaultService.updateBuyDetails(
+					med,
+					qty + 1,
+					med.pendingBatch
+				);
+				this.render();
+			});
+
+			// Batch Code Box
+			const batchGroup = controlsRow.createDiv({ cls: "hm-batch-input-group" });
+			batchGroup.createEl("span", {
+				text: "Batch #:",
+				cls: "hm-batch-label",
+			});
+			const batchInput = batchGroup.createEl("input", {
+				type: "text",
+				value: med.pendingBatch,
+				placeholder: "B-YYMMDD",
+				cls: "hm-batch-input",
+			});
+			batchInput.addEventListener("change", async () => {
+				await this.plugin.vaultService.updateBuyDetails(
+					med,
+					qty,
+					batchInput.value
+				);
+				this.render();
+			});
+
+			// Remove Button
+			const removeBtn = controlsRow.createEl("button", {
+				text: "Remove",
+				cls: "hm-btn",
+			});
+			removeBtn.addEventListener("click", async () => {
+				await this.plugin.vaultService.toggleBuyStatus(med, false);
+				new Notice(`Removed ${med.genericName} from Pharmacy List`);
+				this.render();
 			});
 		}
 	}
