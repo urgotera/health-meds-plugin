@@ -1,0 +1,200 @@
+import { App, TFile, TFolder, normalizePath } from "obsidian";
+import { HealthMedsSettings, MedStatus, Medication } from "../types";
+
+export class VaultService {
+	app: App;
+	settings: HealthMedsSettings;
+
+	constructor(app: App, settings: HealthMedsSettings) {
+		this.app = app;
+		this.settings = settings;
+	}
+
+	private matchesNotebook(nbProp: unknown): boolean {
+		const target = this.settings.notebookName.toLowerCase();
+		if (typeof nbProp === "string") {
+			return nbProp.toLowerCase() === target;
+		}
+		if (Array.isArray(nbProp)) {
+			return nbProp.some(
+				(item) => typeof item === "string" && item.toLowerCase() === target
+			);
+		}
+		return false;
+	}
+
+	private matchesSection(secProp: unknown, expectedSection: string): boolean {
+		const target = expectedSection.toLowerCase();
+		if (typeof secProp === "string") {
+			return secProp.toLowerCase() === target;
+		}
+		if (Array.isArray(secProp)) {
+			return secProp.some(
+				(item) => typeof item === "string" && item.toLowerCase() === target
+			);
+		}
+		return false;
+	}
+
+	generateBatchCode(): string {
+		const now = new Date();
+		const yy = String(now.getFullYear()).slice(-2);
+		const mm = String(now.getMonth() + 1).padStart(2, "0");
+		const dd = String(now.getDate()).padStart(2, "0");
+		return `B-${yy}${mm}${dd}`;
+	}
+
+	getMedications(): Medication[] {
+		const folderPrefix = normalizePath(this.settings.storageFolder);
+		const files = this.app.vault.getMarkdownFiles();
+		const meds: Medication[] = [];
+
+		for (const file of files) {
+			if (!file.path.startsWith(folderPrefix + "/") && file.path !== folderPrefix) {
+				continue;
+			}
+			const cache = this.app.metadataCache.getFileCache(file);
+			const fm = cache?.frontmatter;
+			if (!fm) continue;
+
+			if (!this.matchesNotebook(fm.Notebook) || !this.matchesSection(fm.section, "Medications")) {
+				continue;
+			}
+
+			const status: MedStatus =
+				fm.status === "Discontinued" ? "Discontinued" : "Active";
+
+			meds.push({
+				filePath: file.path,
+				genericName: String(fm.generic_name ?? file.basename),
+				brandName: String(fm.brand_name ?? ""),
+				dosage: String(fm.dosage ?? ""),
+				purpose: String(fm.purpose ?? ""),
+				unitPrice: Number(fm.unit_price ?? 0) || 0,
+				unitType: String(fm.unit_type ?? "tablet"),
+				status,
+				toBuy: Boolean(fm.to_buy),
+				buyQuantity: Number(fm.buy_quantity ?? 1) || 1,
+				pendingBatch: String(fm.pending_batch ?? ""),
+				currentBatch: String(fm.current_batch ?? ""),
+				nextBatch: String(fm.next_batch ?? ""),
+			});
+		}
+
+		return meds.sort((a, b) => a.genericName.localeCompare(b.genericName));
+	}
+
+	private async ensureFolderExists(folderPath: string): Promise<void> {
+		const normalized = normalizePath(folderPath);
+		const existing = this.app.vault.getAbstractFileByPath(normalized);
+		if (!existing) {
+			await this.app.vault.createFolder(normalized);
+		} else if (!(existing instanceof TFolder)) {
+			throw new Error(`Path ${normalized} exists and is not a folder.`);
+		}
+	}
+
+	private sanitizeFilename(name: string): string {
+		return name.replace(/[\\/:*?"<>|]/g, "-").trim();
+	}
+
+	async saveMedication(
+		med: Omit<Medication, "filePath">,
+		existingFilePath?: string,
+		notesBody?: string
+	): Promise<TFile> {
+		await this.ensureFolderExists(this.settings.storageFolder);
+
+		if (existingFilePath) {
+			const existingFile = this.app.vault.getAbstractFileByPath(existingFilePath);
+			if (existingFile instanceof TFile) {
+				await this.app.fileManager.processFrontMatter(existingFile, (fm) => {
+					fm.Notebook = [this.settings.notebookName];
+					fm.section = "Medications";
+					fm.generic_name = med.genericName;
+					fm.brand_name = med.brandName;
+					fm.dosage = med.dosage;
+					fm.purpose = med.purpose;
+					fm.unit_price = med.unitPrice;
+					fm.unit_type = med.unitType;
+					fm.status = med.status;
+					fm.to_buy = med.toBuy;
+					fm.buy_quantity = med.buyQuantity;
+					fm.pending_batch = med.pendingBatch;
+					fm.current_batch = med.currentBatch;
+					fm.next_batch = med.nextBatch;
+				});
+				return existingFile;
+			}
+		}
+
+		const safeBase = this.sanitizeFilename(
+			med.brandName ? `${med.genericName} (${med.brandName})` : med.genericName
+		);
+		let targetPath = normalizePath(`${this.settings.storageFolder}/${safeBase}.md`);
+		let counter = 1;
+		while (this.app.vault.getAbstractFileByPath(targetPath)) {
+			targetPath = normalizePath(`${this.settings.storageFolder}/${safeBase} ${counter}.md`);
+			counter++;
+		}
+
+		const initialContent = `---\nNotebook:\n  - ${this.settings.notebookName}\nsection: Medications\n---\n\n${notesBody ? notesBody.trim() + "\n" : ""}`;
+		const createdFile = await this.app.vault.create(targetPath, initialContent);
+
+		await this.app.fileManager.processFrontMatter(createdFile, (fm) => {
+			fm.Notebook = [this.settings.notebookName];
+			fm.section = "Medications";
+			fm.generic_name = med.genericName;
+			fm.brand_name = med.brandName;
+			fm.dosage = med.dosage;
+			fm.purpose = med.purpose;
+			fm.unit_price = med.unitPrice;
+			fm.unit_type = med.unitType;
+			fm.status = med.status;
+			fm.to_buy = med.toBuy;
+			fm.buy_quantity = med.buyQuantity;
+			fm.pending_batch = med.pendingBatch;
+			fm.current_batch = med.currentBatch;
+			fm.next_batch = med.nextBatch;
+		});
+
+		return createdFile;
+	}
+
+	async toggleBuyStatus(med: Medication, toBuy: boolean): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(med.filePath);
+		if (!(file instanceof TFile)) return;
+
+		await this.app.fileManager.processFrontMatter(file, (fm) => {
+			fm.to_buy = toBuy;
+			if (toBuy) {
+				fm.buy_quantity = med.buyQuantity > 0 ? med.buyQuantity : 1;
+				if (!fm.pending_batch) {
+					fm.pending_batch = this.generateBatchCode();
+				}
+			}
+		});
+	}
+
+	async setMedicationStatus(med: Medication, status: MedStatus): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(med.filePath);
+		if (!(file instanceof TFile)) return;
+
+		await this.app.fileManager.processFrontMatter(file, (fm) => {
+			fm.status = status;
+			if (status === "Discontinued") {
+				fm.to_buy = false;
+			}
+		});
+	}
+
+	async finishCurrentBatch(med: Medication): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(med.filePath);
+		if (!(file instanceof TFile)) return;
+
+		await this.app.fileManager.processFrontMatter(file, (fm) => {
+			fm.current_batch = med.nextBatch || "";
+			fm.next_batch = "";
+		});
+	}
+}
