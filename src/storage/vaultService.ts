@@ -1,5 +1,11 @@
 import { App, TFile, TFolder, normalizePath } from "obsidian";
-import { HealthMedsSettings, MedStatus, Medication, Receipt } from "../types";
+import {
+	DoctorVisit,
+	HealthMedsSettings,
+	MedStatus,
+	Medication,
+	Receipt,
+} from "../types";
 import { ShoppingListSync } from "./shoppingListSync";
 
 export class VaultService {
@@ -135,6 +141,38 @@ export class VaultService {
 		}
 
 		return receipts.sort((a, b) => b.date.localeCompare(a.date));
+	}
+
+	getVisits(): DoctorVisit[] {
+		const folderPrefix = normalizePath(this.settings.storageFolder);
+		const files = this.app.vault.getMarkdownFiles();
+		const visits: DoctorVisit[] = [];
+
+		for (const file of files) {
+			if (!file.path.startsWith(folderPrefix + "/") && file.path !== folderPrefix) {
+				continue;
+			}
+			const cache = this.app.metadataCache.getFileCache(file);
+			const fm = cache?.frontmatter;
+			if (!fm) continue;
+
+			if (!this.matchesNotebook(fm.Notebook) || !this.matchesSection(fm.section, "Visits")) {
+				continue;
+			}
+
+			const rawMeds = Array.isArray(fm.medications) ? fm.medications : [];
+
+			visits.push({
+				filePath: file.path,
+				date: String(fm.date ?? ""),
+				doctor: String(fm.doctor ?? ""),
+				facility: String(fm.facility ?? ""),
+				diagnosis: String(fm.diagnosis ?? ""),
+				medications: rawMeds.map((m: unknown) => String(m)),
+			});
+		}
+
+		return visits.sort((a, b) => b.date.localeCompare(a.date));
 	}
 
 	private async ensureFolderExists(folderPath: string): Promise<void> {
@@ -287,6 +325,57 @@ export class VaultService {
 			fm.medications = receipt.medications;
 			fm.batch_numbers = receipt.batchNumbers;
 			fm.receipt_image = imageWiki;
+		});
+
+		return createdFile;
+	}
+
+	async saveVisit(
+		visit: Omit<DoctorVisit, "filePath">,
+		existingFilePath?: string,
+		notesBody?: string
+	): Promise<TFile> {
+		await this.ensureFolderExists(this.settings.storageFolder);
+
+		if (existingFilePath) {
+			const existingFile = this.app.vault.getAbstractFileByPath(existingFilePath);
+			if (existingFile instanceof TFile) {
+				await this.app.fileManager.processFrontMatter(existingFile, (fm) => {
+					fm.Notebook = [this.settings.notebookName];
+					fm.section = "Visits";
+					fm.date = visit.date;
+					fm.doctor = visit.doctor;
+					fm.facility = visit.facility;
+					fm.diagnosis = visit.diagnosis;
+					fm.medications = visit.medications;
+				});
+				return existingFile;
+			}
+		}
+
+		const label = visit.doctor || visit.facility || "Consultation";
+		const safeBase = this.sanitizeFilename(`Visit ${visit.date} ${label}`);
+		let targetPath = normalizePath(`${this.settings.storageFolder}/${safeBase}.md`);
+		let counter = 1;
+		while (this.app.vault.getAbstractFileByPath(targetPath)) {
+			targetPath = normalizePath(`${this.settings.storageFolder}/${safeBase} ${counter}.md`);
+			counter++;
+		}
+
+		const bodyText = notesBody?.trim()
+			? `\n## Consultation Notes\n${notesBody.trim()}\n`
+			: "";
+		const initialContent = `---\nNotebook:\n  - ${this.settings.notebookName}\nsection: Visits\n---\n${bodyText}`;
+		const createdFile = await this.app.vault.create(targetPath, initialContent);
+
+		await this.app.fileManager.processFrontMatter(createdFile, (fm) => {
+			fm.Notebook = [this.settings.notebookName];
+			fm.section = "Visits";
+			fm.date = visit.date;
+			fm.doctor = visit.doctor;
+			fm.facility = visit.facility;
+			fm.diagnosis = visit.diagnosis;
+			fm.medications = visit.medications;
 		});
 
 		return createdFile;
