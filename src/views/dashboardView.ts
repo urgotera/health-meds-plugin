@@ -1,8 +1,9 @@
 import { ItemView, Notice, TFile, WorkspaceLeaf } from "obsidian";
 import type HealthMedsPlugin from "../main";
-import { Medication, Receipt } from "../types";
+import { DoctorVisit, Medication, Receipt } from "../types";
 import { MedicationModal } from "../modals/medicationModal";
 import { ReceiptModal } from "../modals/receiptModal";
+import { VisitModal } from "../modals/visitModal";
 
 export const VIEW_TYPE_HEALTH_MEDS = "health-meds-dashboard-view";
 
@@ -48,6 +49,16 @@ export class HealthMedsDashboardView extends ItemView {
 		this.contentEl.empty();
 	}
 
+	private async openLinkedNote(wikiOrName: string, sourcePath: string): Promise<void> {
+		const cleanName = this.plugin.vaultService.stripWikiLink(wikiOrName);
+		const target = this.app.metadataCache.getFirstLinkpathDest(cleanName, sourcePath);
+		if (target instanceof TFile) {
+			await this.app.workspace.getLeaf("tab").openFile(target);
+		} else {
+			new Notice(`Note "${cleanName}" not found.`);
+		}
+	}
+
 	render(): void {
 		const container = this.containerEl.children[1] as HTMLElement;
 		container.empty();
@@ -58,6 +69,7 @@ export class HealthMedsDashboardView extends ItemView {
 		const discontinuedMeds = allMeds.filter((m) => m.status === "Discontinued");
 		const shoppingItems = activeMeds.filter((m) => m.toBuy);
 		const receipts = this.plugin.vaultService.getReceipts();
+		const visits = this.plugin.vaultService.getVisits();
 
 		// Top Sticky Header
 		const header = container.createDiv({ cls: "hm-header" });
@@ -66,7 +78,12 @@ export class HealthMedsDashboardView extends ItemView {
 
 		// Context-aware primary button
 		const addBtnLabel =
-			this.activeTab === "receipts" ? "+ Add Receipt" : "+ Add Medication";
+			this.activeTab === "receipts"
+				? "+ Add Receipt"
+				: this.activeTab === "visits"
+				? "+ Add Visit"
+				: "+ Add Medication";
+
 		const addBtn = titleRow.createEl("button", {
 			text: addBtnLabel,
 			cls: "hm-btn mod-cta",
@@ -74,6 +91,10 @@ export class HealthMedsDashboardView extends ItemView {
 		addBtn.addEventListener("click", () => {
 			if (this.activeTab === "receipts") {
 				new ReceiptModal(this.app, this.plugin.vaultService, () => {
+					this.render();
+				}).open();
+			} else if (this.activeTab === "visits") {
+				new VisitModal(this.app, this.plugin.vaultService, () => {
 					this.render();
 				}).open();
 			} else {
@@ -90,7 +111,7 @@ export class HealthMedsDashboardView extends ItemView {
 			{ id: "discontinued", label: `Discontinued (${discontinuedMeds.length})` },
 			{ id: "pharmacy", label: `Pharmacy List (${shoppingItems.length})` },
 			{ id: "receipts", label: `Receipts (${receipts.length})` },
-			{ id: "visits", label: "Visits" },
+			{ id: "visits", label: `Visits (${visits.length})` },
 		];
 
 		for (const t of tabs) {
@@ -116,11 +137,7 @@ export class HealthMedsDashboardView extends ItemView {
 		} else if (this.activeTab === "receipts") {
 			this.renderReceiptsList(body, receipts);
 		} else {
-			this.renderPlaceholder(
-				body,
-				"Doctor & Hospital Visits (Increment 6.4)",
-				"Record doctor consultations and hospital visits and link prescribed medications directly to your master list."
-			);
+			this.renderVisitsList(body, visits);
 		}
 	}
 
@@ -528,19 +545,21 @@ export class HealthMedsDashboardView extends ItemView {
 				cls: "hm-price-badge",
 			});
 
-			// Linked Medications Pills
+			// Clickable Linked Medications Pills
 			if (receipt.medications.length > 0) {
 				const tagRow = card.createDiv({ cls: "hm-tag-row" });
 				for (const medWiki of receipt.medications) {
 					const cleanName = this.plugin.vaultService.stripWikiLink(medWiki);
-					tagRow.createEl("span", {
+					const tagBtn = tagRow.createEl("button", {
 						text: cleanName,
 						cls: "hm-med-tag",
+					});
+					tagBtn.addEventListener("click", () => {
+						this.openLinkedNote(medWiki, receipt.filePath);
 					});
 				}
 			}
 
-			// Batch Numbers
 			if (receipt.batchNumbers.length > 0) {
 				const batchRow = card.createDiv({ cls: "hm-batch-row" });
 				for (const b of receipt.batchNumbers) {
@@ -551,7 +570,6 @@ export class HealthMedsDashboardView extends ItemView {
 				}
 			}
 
-			// Inline Receipt Screenshot Preview
 			if (receipt.imageLink) {
 				const imgFile = this.app.metadataCache.getFirstLinkpathDest(
 					receipt.imageLink,
@@ -600,9 +618,113 @@ export class HealthMedsDashboardView extends ItemView {
 		}
 	}
 
-	private renderPlaceholder(parent: HTMLElement, title: string, desc: string): void {
-		const box = parent.createDiv({ cls: "hm-empty-state" });
-		box.createEl("h3", { text: title });
-		box.createEl("p", { text: desc });
+	private renderVisitsList(parent: HTMLElement, visits: DoctorVisit[]): void {
+		const summaryBanner = parent.createDiv({ cls: "hm-summary-banner" });
+		const totalInfo = summaryBanner.createDiv({ cls: "hm-total-info" });
+		totalInfo.createDiv({
+			text: "Doctor & Hospital Visits",
+			cls: "hm-total-label",
+		});
+		totalInfo.createDiv({
+			text: `${visits.length} Visit${visits.length === 1 ? "" : "s"}`,
+			cls: "hm-total-amount",
+		});
+		totalInfo.createDiv({
+			text: "Consultations & prescribed medications",
+			cls: "hm-total-sub",
+		});
+
+		const bannerActions = summaryBanner.createDiv({ cls: "hm-banner-actions" });
+		const newVisitBtn = bannerActions.createEl("button", {
+			text: "+ Log New Visit",
+			cls: "hm-btn mod-cta",
+		});
+		newVisitBtn.addEventListener("click", () => {
+			new VisitModal(this.app, this.plugin.vaultService, () => {
+				this.render();
+			}).open();
+		});
+
+		if (visits.length === 0) {
+			const empty = parent.createDiv({ cls: "hm-empty-state" });
+			empty.createEl("p", {
+				text: 'No doctor or hospital visits recorded yet. Tap "+ Log New Visit" to record a consultation and link prescribed medications.',
+			});
+			return;
+		}
+
+		const listContainer = parent.createDiv({ cls: "hm-card-list" });
+
+		for (const visit of visits) {
+			const card = listContainer.createDiv({ cls: "hm-card" });
+
+			const topRow = card.createDiv({ cls: "hm-card-top" });
+			const titleBlock = topRow.createDiv({ cls: "hm-card-names" });
+			titleBlock.createEl("strong", {
+				text: visit.doctor || visit.facility || "Consultation",
+				cls: "hm-generic-name",
+			});
+			if (visit.doctor && visit.facility) {
+				titleBlock.createEl("span", {
+					text: ` • ${visit.facility}`,
+					cls: "hm-brand-name",
+				});
+			}
+
+			if (visit.date) {
+				topRow.createEl("span", {
+					text: visit.date,
+					cls: "hm-price-badge",
+				});
+			}
+
+			if (visit.diagnosis) {
+				card.createDiv({
+					text: `Diagnosis: ${visit.diagnosis}`,
+					cls: "hm-dosage-line",
+				});
+			}
+
+			// Clickable Prescribed Medications Pills
+			if (visit.medications.length > 0) {
+				const tagRow = card.createDiv({ cls: "hm-tag-row" });
+				for (const medWiki of visit.medications) {
+					const cleanName = this.plugin.vaultService.stripWikiLink(medWiki);
+					const tagBtn = tagRow.createEl("button", {
+						text: cleanName,
+						cls: "hm-med-tag",
+					});
+					tagBtn.addEventListener("click", () => {
+						this.openLinkedNote(medWiki, visit.filePath);
+					});
+				}
+			}
+
+			const actions = card.createDiv({ cls: "hm-card-actions" });
+
+			const editBtn = actions.createEl("button", {
+				text: "Edit",
+				cls: "hm-btn",
+			});
+			editBtn.addEventListener("click", () => {
+				new VisitModal(
+					this.app,
+					this.plugin.vaultService,
+					() => this.render(),
+					visit
+				).open();
+			});
+
+			const openNoteBtn = actions.createEl("button", {
+				text: "Open Note",
+				cls: "hm-btn",
+			});
+			openNoteBtn.addEventListener("click", async () => {
+				const file = this.app.vault.getAbstractFileByPath(visit.filePath);
+				if (file instanceof TFile) {
+					await this.app.workspace.getLeaf("tab").openFile(file);
+				}
+			});
+		}
 	}
 }
